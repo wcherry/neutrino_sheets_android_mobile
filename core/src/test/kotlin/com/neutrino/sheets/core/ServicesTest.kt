@@ -15,6 +15,7 @@ import com.neutrino.sheets.core.workbook.SheetFile
 import com.neutrino.sheets.core.workbook.SheetSelection
 import com.neutrino.shared.core.FakeServer
 import com.neutrino.shared.core.api.NeutrinoApps
+import com.neutrino.shared.core.crypto.SecretStream
 import com.neutrino.shared.core.crypto.FileCrypto
 import com.neutrino.shared.core.keys.DeviceKeyCheck
 import com.neutrino.shared.core.keys.InMemoryKeyringStore
@@ -133,6 +134,7 @@ class ServicesTest {
         ed.save()
         assertFalse(ed.hasUnsavedChanges.value)
         val stored = SheetFile.decode(FileCrypto.decryptFile(fake.files[item.id]!!.blob, content.load(item.id).dek))
+        assertTrue("saves are NEB1 (#350)", SecretStream.hasNeb1Magic(fake.files[item.id]!!.blob))
         assertEquals("1200", stored.sheets[0].cells["B1"]!!.raw)
         assertEquals("bold", stored.sheets[0].cells["A1"]!!.cellStyle!!.fontWeight)
 
