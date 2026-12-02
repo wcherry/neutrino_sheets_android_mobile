@@ -8,6 +8,7 @@ import com.neutrino.shared.core.api.ApiException
 import com.neutrino.shared.core.api.DriveDate
 import com.neutrino.shared.core.api.FileDto
 import com.neutrino.shared.core.crypto.FileCrypto
+import com.neutrino.shared.core.crypto.SecretStream
 import com.neutrino.shared.core.keys.DeviceKeyCheck
 import com.neutrino.shared.core.keys.KeyException
 import com.neutrino.shared.core.keys.Keyring
@@ -65,7 +66,7 @@ class SheetContentService(
         val (entry, version) = keyCheck.sealingVersion()
         val dek = FileCrypto.generateDek()
         val fileName = XlsxCodec.withExtension(name)
-        val ciphertext = withContext(Dispatchers.Default) { FileCrypto.encryptFile(body.encoded(), dek) }
+        val ciphertext = withContext(Dispatchers.Default) { SecretStream.encryptNeb1(body.encoded(), dek) }
         val created = api.create(ciphertext, fileName, parentId, FileCrypto.encryptMetadata(fileName, SheetItem.MIME, dek),
             FileCrypto.sealDek(dek, entry.publicKey), version)
         return item(created)
@@ -119,7 +120,7 @@ class SheetContentService(
 
     /** Encrypts and autosaves, guarded by `expectedContentVersion`; refreshes the device's copy from the very bytes sent. */
     suspend fun save(file: SheetFile, item: SheetItem, dek: ByteArray, expectedContentVersion: Long?, keeping: ByteArray?): SaveResult {
-        val ciphertext = withContext(Dispatchers.Default) { FileCrypto.encryptFile(file.encoded(keeping), dek) }
+        val ciphertext = withContext(Dispatchers.Default) { SecretStream.encryptNeb1(file.encoded(keeping), dek) }
         val updated = api.autosave(item.id, item.name, ciphertext, expectedContentVersion)
         val result = SaveResult(DriveDate.parse(updated.updatedAt) ?: Instant.now(), updated.sizeBytes ?: ciphertext.size.toLong(), updated.contentVersion)
         offline?.refresh(item.id, ciphertext, result)
