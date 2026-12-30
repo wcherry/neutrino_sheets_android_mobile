@@ -110,6 +110,17 @@ class ServicesTest {
     private fun editor(id: String) = SheetEditor(drive.item(id)!!, content, scope, pasteboard, autosaveDelayMs = 0)
 
     @Test
+    fun aNewFilesKeyReachesEveryoneTheFolderNames() = runBlocking {
+        val agent = com.neutrino.shared.core.crypto.Sodium.boxKeyPair()
+        fake.keyRecipients["reports"] = listOf(Triple("pat:t1", "agent", com.neutrino.shared.core.crypto.B64.encode(agent.publicKey)))
+        val item = drive.createSpreadsheet("Plan", "reports")
+        // The agent's copy opens the file itself.
+        val copy = fake.keyRefs[item.id]!!["pat:t1"]!!
+        val dek = FileCrypto.openSealedDek(copy.first, agent.secretKey)!!
+        assertTrue(content.decrypt(fake.files[item.id]!!.blob, dek).isNotEmpty())
+    }
+
+    @Test
     fun aSpreadsheetIsCreatedAsARealEncryptedXlsxAndListed() = runBlocking {
         val item = drive.createSpreadsheet("Budget", null)
         assertEquals("Budget.xlsx", item.name)
