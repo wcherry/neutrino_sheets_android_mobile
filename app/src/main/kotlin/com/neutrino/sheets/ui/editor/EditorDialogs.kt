@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -44,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -257,8 +259,8 @@ private fun FilterDialog(editor: SheetEditor, column: Int, onDismiss: () -> Unit
                 }
                 LazyColumn(Modifier.heightIn(max = 360.dp)) {
                     items(values) { v ->
-                        Row(Modifier.fillMaxWidth().clickable { chosen = if (v in chosen) chosen - v else chosen + v }, verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(v in chosen, { chosen = if (it) chosen + v else chosen - v })
+                        Row(Modifier.fillMaxWidth().toggleable(v in chosen, role = Role.Checkbox) { chosen = if (it) chosen + v else chosen - v }, verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(v in chosen, null, Modifier.padding(12.dp))
                             Text(v.ifEmpty { "(Blanks)" })
                         }
                     }

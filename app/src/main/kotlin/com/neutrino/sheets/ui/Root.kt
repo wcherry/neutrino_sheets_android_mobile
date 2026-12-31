@@ -9,11 +9,12 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudDownload
-import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -31,23 +32,12 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import com.neutrino.sheets.AppGraph
-import com.neutrino.sheets.Route
-import com.neutrino.sheets.Tab
-import com.neutrino.sheets.core.model.SheetsSection
-import com.neutrino.shared.core.sync.SyncActivity
-import com.neutrino.sheets.graph
-import com.neutrino.sheets.ui.browser.BrowserScreen
-import com.neutrino.sheets.ui.editor.EditorScreen
-import com.neutrino.sheets.ui.offline.OfflineScreen
-import com.neutrino.sheets.ui.settings.AppLockScreen
-import com.neutrino.sheets.ui.settings.DevicesScreen
-import com.neutrino.sheets.ui.settings.SettingsScreen
 import com.neutrino.shared.android.security.AppLock
 import com.neutrino.shared.android.ui.ConnectivityBanner
 import com.neutrino.shared.android.ui.LockScreen
@@ -58,6 +48,17 @@ import com.neutrino.shared.android.ui.keys.EncryptionSetupScreen
 import com.neutrino.shared.android.ui.keys.KeyCodeScreen
 import com.neutrino.shared.android.ui.keys.PairingScreen
 import com.neutrino.shared.android.ui.keys.RecoveryKitScreen
+import com.neutrino.sheets.AppGraph
+import com.neutrino.sheets.Route
+import com.neutrino.sheets.Tab
+import com.neutrino.sheets.core.model.SheetsSection
+import com.neutrino.sheets.graph
+import com.neutrino.sheets.ui.browser.BrowserScreen
+import com.neutrino.sheets.ui.editor.EditorScreen
+import com.neutrino.sheets.ui.offline.OfflineScreen
+import com.neutrino.sheets.ui.settings.AppLockScreen
+import com.neutrino.sheets.ui.settings.DevicesScreen
+import com.neutrino.sheets.ui.settings.SettingsScreen
 
 /** Signed out → sign-in; just registered → encryption setup; otherwise the tabs. The lock sits over all of it. */
 @Composable
@@ -131,8 +132,9 @@ private fun Home(graph: AppGraph) {
         },
     ) { padding ->
         Column(Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize()) {
-            Connectivity(graph)
-            Box(Modifier.weight(1f).fillMaxWidth()) {
+            var strip by remember { mutableStateOf(false) }
+            Connectivity(graph) { strip = it }
+            Box(Modifier.weight(1f).fillMaxWidth().then(if (strip) Modifier.consumeWindowInsets(WindowInsets.statusBars) else Modifier)) {
                 val route = router.current
                 if (route == null) TabRoot(router.tab) else RouteContent(route)
             }
@@ -191,7 +193,7 @@ private fun KeyFlow(onBack: () -> Unit, content: @Composable (onDone: () -> Unit
 
 /** Offline, and "Back online" when the connection returns. Sheets queues nothing, so there is nothing to count. */
 @Composable
-private fun Connectivity(graph: AppGraph) {
+private fun Connectivity(graph: AppGraph, onShownChange: (Boolean) -> Unit) {
     val online by graph.isOnline.collectAsState()
-    ConnectivityBanner(isOnline = online, pendingChanges = 0, activity = SyncActivity.Idle, onRetry = {})
+    ConnectivityBanner(isOnline = online, keepsChangesOffline = false, onShownChange = onShownChange)
 }
