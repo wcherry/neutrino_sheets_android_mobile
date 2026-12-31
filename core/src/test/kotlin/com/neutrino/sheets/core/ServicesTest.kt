@@ -22,8 +22,9 @@ import com.neutrino.shared.core.keys.InMemoryKeyringStore
 import com.neutrino.shared.core.keys.KeyManager
 import com.neutrino.shared.core.ooxml.XlsxCodec
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import okhttp3.MultipartReader
 import okhttp3.mockwebserver.MockResponse
@@ -38,6 +39,7 @@ import org.junit.Before
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.Executors
 
 /** The services and the editor session against an in-memory server holding real ciphertext. */
 class ServicesTest {
@@ -48,7 +50,9 @@ class ServicesTest {
     private lateinit var content: SheetContentService
     private lateinit var offline: OfflineCopies
     private lateinit var drive: SheetsDriveService
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+    /** The editor belongs to one thread, as it does in the app. */
+    private val main = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+    private val scope = CoroutineScope(SupervisorJob() + main)
     private val versions = HashMap<String, Long>()
     private var serverDown = false
 
@@ -62,7 +66,7 @@ class ServicesTest {
     }
 
     @Before
-    fun setUp() = runBlocking {
+    fun setUp() = runBlocking(main) {
         fake = FakeServer()
         tmp = Files.createTempDirectory("sheets").toFile()
         fake.extraRoutes = { r, _ -> route(r) }
@@ -80,6 +84,7 @@ class ServicesTest {
     @After
     fun tearDown() {
         runCatching { fake.shutdown() }
+        main.close()
         tmp.deleteRecursively()
     }
 
@@ -110,7 +115,7 @@ class ServicesTest {
     private fun editor(id: String) = SheetEditor(drive.item(id)!!, content, scope, pasteboard, autosaveDelayMs = 0)
 
     @Test
-    fun aNewFilesKeyReachesEveryoneTheFolderNames() = runBlocking {
+    fun aNewFilesKeyReachesEveryoneTheFolderNames() = runBlocking(main) {
         val agent = com.neutrino.shared.core.crypto.Sodium.boxKeyPair()
         fake.keyRecipients["reports"] = listOf(Triple("pat:t1", "agent", com.neutrino.shared.core.crypto.B64.encode(agent.publicKey)))
         val item = drive.createSpreadsheet("Plan", "reports")
@@ -121,7 +126,7 @@ class ServicesTest {
     }
 
     @Test
-    fun aSpreadsheetIsCreatedAsARealEncryptedXlsxAndListed() = runBlocking {
+    fun aSpreadsheetIsCreatedAsARealEncryptedXlsxAndListed() = runBlocking(main) {
         val item = drive.createSpreadsheet("Budget", null)
         assertEquals("Budget.xlsx", item.name)
         assertEquals(XlsxCodec.MIME_TYPE, fake.files[item.id]!!.mimeType)
@@ -133,7 +138,7 @@ class ServicesTest {
     }
 
     @Test
-    fun editsSaveUnderTheGuardAndUndoRedo() = runBlocking {
+    fun editsSaveUnderTheGuardAndUndoRedo() = runBlocking(main) {
         val item = drive.createSpreadsheet("Budget", null)
         val ed = editor(item.id)
         ed.load()
@@ -166,7 +171,7 @@ class ServicesTest {
     }
 
     @Test
-    fun copyPasteAndStructureThroughTheSession() = runBlocking {
+    fun copyPasteAndStructureThroughTheSession() = runBlocking(main) {
         val item = drive.createSpreadsheet("Grid", null)
         val ed = editor(item.id)
         ed.load()
@@ -188,7 +193,7 @@ class ServicesTest {
     }
 
     @Test
-    fun withTheServerUnreachableTheLastCopyOpensReadOnly() = runBlocking {
+    fun withTheServerUnreachableTheLastCopyOpensReadOnly() = runBlocking(main) {
         val item = drive.createSpreadsheet("Trip", null)
         val ed = editor(item.id)
         ed.load()
@@ -208,7 +213,7 @@ class ServicesTest {
     }
 
     @Test
-    fun duplicateCarriesEverything() = runBlocking {
+    fun duplicateCarriesEverything() = runBlocking(main) {
         val item = drive.createSpreadsheet("Plan", null)
         val ed = editor(item.id)
         ed.load()
@@ -217,5 +222,79 @@ class ServicesTest {
         val copy = drive.duplicate(item.id)
         assertEquals("Plan copy.xlsx", copy.name)
         assertEquals("keep me", content.load(copy.id).file.sheets[0].cells["B2"]!!.raw)
+    }
+
+    // ── Formulas ────────────────────────────────────────────────────────────────────────────────
+
+    private fun SheetEditor.value(id: String, tab: Int = 0) = file.value!!.sheets[tab].cells[id]?.value
+
+    /** Waits for [condition], which a calculation in the background brings about. */
+    private suspend fun eventually(what: String, condition: () -> Boolean) {
+        repeat(500) { if (condition()) return; delay(10) }
+        assertTrue(what, condition())
+    }
+
+    /** A1:A2 with their sum in B1, twice that in B2, and a second tab that reads the sum. */
+    private suspend fun sums(): SheetEditor {
+        val ed = editor(drive.createSpreadsheet("Sums", null).id)
+        ed.load()
+        ed.renameSheet(0, "Q3")
+        ed.addSheet()
+        ed.commitEdit("=Q3!B1+1", CellAddress(1, 1))
+        ed.selectSheet(0)
+        ed.commitEdit("2", CellAddress(1, 1))
+        ed.commitEdit("3", CellAddress(1, 2))
+        ed.commitEdit("=SUM(A1:A2)", CellAddress(2, 1))
+        ed.commitEdit(" =B1*2", CellAddress(2, 2))
+        eventually("the first results") { ed.value("B2") == "10" }
+        return ed
+    }
+
+    @Test
+    fun changingANumberRecalculatesWhatDependsOnItOnEveryTab() = runBlocking(main) {
+        val ed = sums()
+        assertEquals("=B1*2", ed.activeSheet!!.cells["B2"]!!.raw)
+        ed.commitEdit("10", CellAddress(1, 1))
+        eventually("the totals follow") { ed.value("B2") == "26" }
+        assertEquals("14", ed.value("A1", tab = 1))
+        ed.undo()
+        eventually("and follow the undo") { ed.value("B2") == "10" }
+        assertEquals("6", ed.value("A1", tab = 1))
+        // The totals were no steps of their own: the one before this is the last formula typed.
+        ed.undo()
+        assertNull(ed.activeSheet!!.cells["B2"])
+    }
+
+    @Test
+    fun quickEditsEndWithTheResultOfTheLast() = runBlocking(main) {
+        val ed = sums()
+        for (number in 1..20) ed.commitEdit(number.toString(), CellAddress(1, 1))
+        ed.select(SheetSelection(CellAddress(1, 1)))
+        ed.insertRows(before = true)
+        ed.commitEdit("100", CellAddress(1, 2))
+        eventually("the last number counts") { ed.value("B3") == "206" }
+        assertEquals("104", ed.value("A1", tab = 1))
+    }
+
+    @Test
+    fun aSaveHasTheResultsOfTheEditBeforeIt() = runBlocking(main) {
+        val ed = sums()
+        ed.commitEdit("10", CellAddress(1, 1))
+        ed.save()
+        assertFalse(ed.hasUnsavedChanges.value)
+        val id = fake.files.keys.last()
+        val stored = SheetFile.decode(FileCrypto.decryptFile(fake.files[id]!!.blob, content.load(id).dek))
+        assertEquals("26", stored.sheets[0].cells["B2"]!!.value)
+        assertEquals("14", stored.sheets[1].cells["A1"]!!.value)
+    }
+
+    @Test
+    fun aFormulaTheEngineCannotWorkOutIsMarked() = runBlocking(main) {
+        val ed = sums()
+        ed.commitEdit("=2^A1", CellAddress(3, 1))
+        ed.commitEdit("=C1+1", CellAddress(3, 2))
+        eventually("they are marked") { ed.uncalculated.value.first() == setOf("C1", "C2") }
+        ed.commitEdit("4", CellAddress(3, 1))
+        eventually("the mark goes") { ed.uncalculated.value.first().isEmpty() && ed.value("C2") == "5" }
     }
 }

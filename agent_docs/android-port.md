@@ -40,13 +40,13 @@ Ported:
   - tabs: add, rename, colour, duplicate, move, delete
   - find & replace (match case, entire cell)
   - undo/redo (100 steps), range summary (sum, average, count)
+- formulas, calculated by the web's own engine as on iOS (`FormulaEngine`; `scripts/sync-formula-engine.sh` copies it from `neutrino`)
 - offline copies and the Offline tab
 - settings: theme, autosave interval, gridlines, devices, app lock, report a bug
 - send a copy as `.xlsx`
 - links `/open/sheet/<id>` and `neutrinosheets://sheet/<id>`
 
 **Not ported:**
-- formula evaluation (as on iOS: a formula shows its cached value, or its text in grey until the web recalculates it)
 - the Drive preview picture of the first page (`SheetPreviewer`); the Drive grid shows a generic icon for workbooks saved here
 - printing (`SheetPrint`)
 - conditional-format editing (rules are kept and shifted, not drawn or edited)

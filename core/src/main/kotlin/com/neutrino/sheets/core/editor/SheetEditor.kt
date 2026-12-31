@@ -13,6 +13,7 @@ import com.neutrino.sheets.core.workbook.CellStylePatch
 import com.neutrino.sheets.core.workbook.ColumnFilters
 import com.neutrino.sheets.core.workbook.FillEngine
 import com.neutrino.sheets.core.workbook.FindReplace
+import com.neutrino.sheets.core.workbook.FormulaEngine
 import com.neutrino.sheets.core.workbook.FormulaReferences
 import com.neutrino.sheets.core.workbook.MergeEngine
 import com.neutrino.sheets.core.workbook.Operation
@@ -38,6 +39,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Instant
 
 /** Where copied cells live between copy and paste: the app's in-process payload, plus plain text for other apps. */
@@ -90,6 +92,11 @@ class SheetEditor(
     val conflict = MutableStateFlow<Conflict?>(null)
     val notice = MutableStateFlow<String?>(null)
     val columnFilters = MutableStateFlow(ColumnFilters())
+    /**
+     * Per tab: formulas showing the result they were saved with, because the engine can't work them
+     * out, and those that read them. The grid marks them.
+     */
+    val uncalculated = MutableStateFlow<List<Set<String>>>(emptyList())
     private val frozenByTab = MutableStateFlow<Map<Int, FrozenPanes>>(emptyMap())
     val frozenPanes: StateFlow<Map<Int, FrozenPanes>> = frozenByTab
 
@@ -100,6 +107,15 @@ class SheetEditor(
     private var cutSource: Pair<Int, CellRange>? = null
     private val saveLock = Mutex()
     private var autosave: Job? = null
+    private val formulas = FormulaEngine()
+    /** The calculations in hand, each after the one before it. */
+    private var calculation: Job? = null
+    /** Goes up with every change to the cells. Results belong to the workbook they were asked for. */
+    private var calculationCount = 0
+    /** The newest calculation of the whole workbook. What was asked before it need not be done. */
+    private var wholeCalculation = 0
+    /** Results that arrived after a further edit, for the calculation that follows it to put in. */
+    private var waitingValues: List<MutableMap<String, String>> = emptyList()
     private var noticeJob: Job? = null
 
     val title get() = info.value?.name?.let(com.neutrino.shared.core.ooxml.XlsxCodec::strippingExtension) ?: item.displayName
@@ -148,6 +164,7 @@ class SheetEditor(
             cutSource = null
             file.value = loaded.file
             bump()
+            calculate()
             if (loaded.needsInitialEncryption) queueSave()
         } catch (e: Exception) {
             loadError.value = e.message ?: "Couldn’t open this spreadsheet."
@@ -167,12 +184,12 @@ class SheetEditor(
 
     // ── Editing cells ───────────────────────────────────────────────────────────────────────────
 
-    /** A typed entry. Formulas keep no value here — the web computes it when it next opens the sheet. */
+    /** A typed entry. A formula has no value until [calculate] gives it one. */
     fun commitEdit(text: String, at: CellAddress) {
         val sheet = activeSheet ?: return
-        val cell = (sheet.cells[at.id] ?: SavedCell(at.id)).copy(raw = text.ifEmpty { null }, value = if (text.isEmpty() || FormulaReferences.isFormula(text)) null else text)
+        val isFormula = FormulaReferences.isFormula(text)
+        val cell = (sheet.cells[at.id] ?: SavedCell(at.id)).copy(raw = (if (isFormula) text.trim() else text).ifEmpty { null }, value = if (text.isEmpty() || isFormula) null else text)
         apply(mapOf(at.id to cell.takeIf { !it.isEmpty }), "Typing")
-        if (FormulaReferences.isFormula(text)) show("Formulas calculate when the sheet is opened on the web")
     }
 
     fun clearSelection() {
@@ -269,7 +286,6 @@ class SheetEditor(
             cutSource = null
             pasteboard.write(null, clipboard.tabSeparatedText)
         }
-        if (destination.values.any { it?.raw?.let(FormulaReferences::isFormula) == true }) show("Pasted formulas recalculate when the sheet is opened on the web")
     }
 
     // ── Rows, columns, tabs ─────────────────────────────────────────────────────────────────────
@@ -360,7 +376,6 @@ class SheetEditor(
         val cell = activeSheet?.cells?.get(at.id) ?: return
         if (!isEditable) return
         apply(mapOf(at.id to FindReplace.replaced(cell, query, replacement, options, false)), "Replace", SheetSelection(at))
-        if (cell.raw?.let(FormulaReferences::isFormula) == true) show("Replaced formulas recalculate when the sheet is opened on the web")
     }
 
     fun replaceAll(query: String, replacement: String, options: FindReplace.Options): Int {
@@ -434,8 +449,14 @@ class SheetEditor(
 
     private fun restore(edit: WorkbookEdit, undoing: Boolean) {
         when (val c = edit.change) {
-            is WorkbookEdit.Change.Cells -> write(if (undoing) c.before else c.after, if (undoing) c.tablesBefore else c.tablesAfter)
-            is WorkbookEdit.Change.Workbook -> file.value = file.value?.copy(sheets = if (undoing) c.before else c.after)
+            is WorkbookEdit.Change.Cells -> {
+                write(if (undoing) c.before else c.after, if (undoing) c.tablesBefore else c.tablesAfter)
+                calculate(if (undoing) c.before else c.after, if (undoing) c.after else c.before)
+            }
+            is WorkbookEdit.Change.Workbook -> {
+                file.value = file.value?.copy(sheets = if (undoing) c.before else c.after)
+                calculate()
+            }
         }
         val count = file.value?.sheets?.size ?: 1
         activeSheetIndex.value = (if (undoing) edit.sheetBefore else edit.sheetAfter).coerceIn(0, maxOf(0, count - 1))
@@ -487,6 +508,7 @@ class SheetEditor(
             selection.value, selectionAfter ?: selection.value, name))
         if (selectionAfter != null) selection.value = selectionAfter
         changed()
+        calculate(after, before)
     }
 
     private fun applyWorkbook(sheets: List<SheetData>, name: String, activeIndexAfter: Int? = null, selectionAfter: SheetSelection? = null) {
@@ -499,6 +521,8 @@ class SheetEditor(
         activeSheetIndex.value = sheetAfter
         if (selectionAfter != null) selection.value = selectionAfter
         changed()
+        // A resize or a colour moves no cell and renames no tab, so nothing can come out differently.
+        if (f.sheets.map { it.name } != sheets.map { it.name } || f.sheets.map { it.cells } != sheets.map { it.cells }) calculate()
     }
 
     private fun editActiveSheet(name: String, selectionAfter: SheetSelection? = null, transform: (SheetData) -> SheetData?) {
@@ -545,6 +569,75 @@ class SheetEditor(
         }
     }
 
+    // ── Calculating ─────────────────────────────────────────────────────────────────────────────
+
+    /**
+     * Works out what depends on [changes], or with null the whole workbook: when it is opened, and
+     * after an edit that moves cells or changes the tabs.
+     *
+     * In the background, so typing never waits for it. A save does: see [calculationsToFinish].
+     * Results are not an edit of their own. Undo puts back what was typed, and that is calculated again.
+     */
+    private fun calculate(changes: Map<Int, CellChanges>? = null, replacing: Map<Int, CellChanges> = emptyMap()) {
+        val sheets = file.value?.sheets ?: return
+        // Formatting changes a cell and not what is in it.
+        val edits = changes?.let {
+            sheets.indices.map { i ->
+                changes[i].orEmpty().filter { (id, cell) -> replacing[i]?.get(id).let { cell?.raw != it?.raw || cell?.value != it?.value } }
+            }
+        }
+        if (edits != null && edits.all { it.isEmpty() }) return
+        val count = ++calculationCount
+        if (edits == null) wholeCalculation = count
+        val isEdit = edits != null || hasUnsavedChanges.value
+        val tabs = sheetNames.zip(sheets.map { it.cells })
+        val previous = calculation
+        calculation = scope.launch {
+            previous?.join()
+            if (count < wholeCalculation) return@launch
+            take(if (edits != null) formulas.edit(edits) else formulas.open(tabs), count, edits == null, isEdit)
+        }
+    }
+
+    private fun take(results: FormulaEngine.Results?, count: Int, isWhole: Boolean, isEdit: Boolean) {
+        if (results != null) {
+            if (isWhole || waitingValues.size != results.values.size) waitingValues = results.values.map { it.toMutableMap() }
+            else results.values.forEachIndexed { i, values -> waitingValues[i] += values }
+        }
+        // Cells have changed since, and may have moved. The calculation for that comes next.
+        val f = file.value
+        if (count != calculationCount || f == null) return
+        if (results != null) uncalculated.value = results.uncalculated
+
+        val waiting = waitingValues
+        waitingValues = emptyList()
+        val sheets = f.sheets.mapIndexed { i, sheet ->
+            // Only a formula's value is the engine's to give. What was typed stays as typed.
+            val updated = waiting.getOrNull(i).orEmpty().mapNotNull { (id, value) ->
+                sheet.cells[id]?.takeIf { it.raw?.startsWith("=") == true && it.value != value }?.let { id to it.copy(value = value) }
+            }
+            if (updated.isEmpty()) sheet else sheet.copy(cells = sheet.cells + updated)
+        }
+        if (sheets.indices.all { sheets[it] === f.sheets[it] }) { bump(); return }
+        file.value = f.copy(sheets = sheets)
+        // Opening a workbook is not a reason to write to it, even if today's date is in it.
+        if (isEdit && isEditable) changed() else bump()
+    }
+
+    /**
+     * Waits for the results of the last edit, so that a save has them. Not for ever: a very large
+     * workbook is saved as it is and again when they arrive.
+     */
+    private suspend fun calculationsToFinish() {
+        withTimeoutOrNull(5_000) {
+            while (true) {
+                val current = calculation
+                current?.join()
+                if (current === calculation) break
+            }
+        }
+    }
+
     // ── Saving ──────────────────────────────────────────────────────────────────────────────────
 
     fun saveIfNeeded() {
@@ -555,6 +648,7 @@ class SheetEditor(
 
     /** Saves now, serialised behind any save already running; awaitable for leaving the editor. */
     suspend fun save() = saveLock.withLock {
+        calculationsToFinish()
         val f = file.value ?: return@withLock
         val key = dek ?: return@withLock
         if (!isEditable || conflict.value != null) return@withLock

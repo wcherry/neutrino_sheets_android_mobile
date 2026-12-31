@@ -52,6 +52,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -134,6 +135,7 @@ fun EditorScreen(item: SheetItem, onBack: () -> Unit) {
     val conflict by editor.conflict.collectAsState()
     val offlineAt by editor.offlineCopyAt.collectAsState()
     val notice by editor.notice.collectAsState()
+    val uncalculated by editor.uncalculated.collectAsState()
     val filters by editor.columnFilters.collectAsState()
     val selection by editor.selection.collectAsState()
     val activeIndex by editor.activeSheetIndex.collectAsState()
@@ -207,6 +209,7 @@ fun EditorScreen(item: SheetItem, onBack: () -> Unit) {
                     value = entry,
                     editable = editor.isEditable,
                     editing = editing,
+                    outOfDate = selection?.active?.id in uncalculated.getOrNull(activeIndex).orEmpty(),
                     numericKeys = numericKeys,
                     focusRequester = formulaFocus,
                     onFocus = { focused -> if (focused && editor.isEditable) editing = true },
@@ -220,7 +223,7 @@ fun EditorScreen(item: SheetItem, onBack: () -> Unit) {
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     SheetGrid(
                         sheet = sheet, geometry = geometry, selection = selection, frozen = editor.frozen, gridlines = gridlines,
-                        editable = editor.isEditable, filteredColumns = filters.allowed.keys, state = gridState,
+                        editable = editor.isEditable, filteredColumns = filters.allowed.keys, uncalculated = uncalculated.getOrNull(activeIndex).orEmpty(), state = gridState,
                         onTap = { hit ->
                             if (editing) commit(0)
                             when (hit) {
@@ -269,9 +272,10 @@ private fun Banner(message: String, color: Color, action: String? = null, onActi
 
 @Composable
 private fun FormulaBar(
-    address: String, value: TextFieldValue, editable: Boolean, editing: Boolean, numericKeys: Boolean, focusRequester: FocusRequester,
+    address: String, value: TextFieldValue, editable: Boolean, editing: Boolean, outOfDate: Boolean, numericKeys: Boolean, focusRequester: FocusRequester,
     onFocus: (Boolean) -> Unit, onChange: (TextFieldValue) -> Unit, onCommit: () -> Unit, onCancel: () -> Unit, onToggleKeys: () -> Unit,
 ) {
+    var explaining by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLow).padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(address, Modifier.width(76.dp).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 6.dp),
             style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, fontFamily = FontFamily.Monospace)
@@ -288,7 +292,17 @@ private fun FormulaBar(
             TextButton(onClick = onToggleKeys) { Text(if (numericKeys) "ABC" else "123") }
             IconButton(onClick = onCancel, Modifier.size(36.dp)) { Icon(Icons.Filled.Close, "Cancel") }
             IconButton(onClick = onCommit, Modifier.size(36.dp)) { Icon(Icons.Filled.Check, "Enter") }
+        } else if (outOfDate) {
+            IconButton(onClick = { explaining = true }, Modifier.size(36.dp)) { Icon(Icons.Filled.Warning, "This result may be out of date", tint = SheetsStyle.warning) }
         }
+    }
+    if (explaining) {
+        AlertDialog(
+            onDismissRequest = { explaining = false },
+            confirmButton = { TextButton(onClick = { explaining = false }) { Text("OK") } },
+            title = { Text("This result may be out of date") },
+            text = { Text("Sheets can’t work out this formula, or one that it reads. It shows the result that was saved with the spreadsheet.") },
+        )
     }
     HorizontalDivider()
 }

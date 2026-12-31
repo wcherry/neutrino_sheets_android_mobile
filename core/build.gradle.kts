@@ -16,6 +16,7 @@ dependencies {
     api(libs.kotlinx.coroutines.core)
     api(libs.kotlinx.serialization.json)
     api(libs.okhttp)
+    implementation(libs.rhino)
 
     testImplementation(testFixtures("com.neutrino.shared:neutrino-core"))
     testImplementation(libs.junit)

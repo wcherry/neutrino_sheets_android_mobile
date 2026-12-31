@@ -90,6 +90,8 @@ fun SheetGrid(
     gridlines: Boolean,
     editable: Boolean,
     filteredColumns: Set<Int>,
+    /** Cells marked because their result may be out of date. */
+    uncalculated: Set<String>,
     state: GridState,
     onTap: (GridHit) -> Unit,
     onDoubleTap: (CellAddress) -> Unit,
@@ -243,7 +245,7 @@ fun SheetGrid(
     ) {
         size = this.size
         clamp()
-        painter.paint(this, sheet, geometry, selection, frozen, gridlines, editable, filteredColumns, state, scale(),
+        painter.paint(this, sheet, geometry, selection, frozen, gridlines, editable, filteredColumns, uncalculated, state, scale(),
             hw(), hh(), fw(), fh(), primary, headerBackground, headerText, headerSelected)
     }
 }
@@ -278,7 +280,7 @@ private class GridPainter {
 
     fun paint(
         scope: DrawScope, sheet: SheetData, g: GridGeometry, selection: SheetSelection?, frozen: FrozenPanes, gridlines: Boolean,
-        editable: Boolean, filteredColumns: Set<Int>, state: GridState, s: Double,
+        editable: Boolean, filteredColumns: Set<Int>, uncalculated: Set<String>, state: GridState, s: Double,
         hw: Float, hh: Float, fw: Float, fh: Float, primary: Color, headerBg: Color, headerFg: Color, headerSel: Color,
     ) = scope.drawIntoCanvas { c ->
         val canvas = c.nativeCanvas
@@ -296,7 +298,7 @@ private class GridPainter {
             canvas.save()
             canvas.clipRect(left, top, right, bottom)
             canvas.translate(dx, dy)
-            cells(canvas, sheet, g, cols, rows, gridlines, s)
+            cells(canvas, sheet, g, cols, rows, gridlines, uncalculated, s)
             selection(canvas, sheet, g, selection, state.fillPreview, primary, editable, s, cols, rows)
             canvas.restore()
         }
@@ -313,7 +315,7 @@ private class GridPainter {
         headers(canvas, g, selection, frozen, filteredColumns, state, s, hw, hh, fw, fh, w, h, bodyCols, bodyRows, headerBg, headerFg, headerSel)
     }
 
-    private fun cells(canvas: android.graphics.Canvas, sheet: SheetData, g: GridGeometry, cols: IntRange, rows: IntRange, gridlines: Boolean, s: Double) {
+    private fun cells(canvas: android.graphics.Canvas, sheet: SheetData, g: GridGeometry, cols: IntRange, rows: IntRange, gridlines: Boolean, uncalculated: Set<String>, s: Double) {
         val left = g.x(cols.first) * s
         val right = g.x(cols.last + 1) * s
         val top = g.y(rows.first) * s
@@ -344,7 +346,15 @@ private class GridPainter {
             }
             borders(canvas, style, rect)
             text(canvas, sheet, cell, at, rect, s, g, cols)
+            if (id in uncalculated) mark(canvas, rect, s)
         }
+    }
+
+    /** A small orange corner, for a result that may be out of date. The formula bar says what it means. */
+    private fun mark(canvas: android.graphics.Canvas, r: List<Float>, s: Double) {
+        val size = minOf((7 * s).toFloat(), (r[3] - r[1]) / 3)
+        fill.color = 0xFFF97316.toInt()
+        canvas.drawPath(android.graphics.Path().apply { moveTo(r[2] - size, r[1]); lineTo(r[2], r[1]); lineTo(r[2], r[1] + size); close() }, fill)
     }
 
     private fun borders(canvas: android.graphics.Canvas, style: CellStyle?, r: List<Float>) {
