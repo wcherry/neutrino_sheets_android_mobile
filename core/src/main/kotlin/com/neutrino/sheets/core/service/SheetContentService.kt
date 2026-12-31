@@ -69,6 +69,9 @@ class SheetContentService(
         val ciphertext = withContext(Dispatchers.Default) { SecretStream.encryptNeb1(body.encoded(), dek) }
         val created = api.create(ciphertext, fileName, parentId, FileCrypto.encryptMetadata(fileName, SheetItem.MIME, dek),
             FileCrypto.sealDek(dek, entry.publicKey), version)
+        // Everyone else the folder says must open its files: a folder link, a personal access token's
+        // agent, the owner of a shared folder (neutrino#363). Best effort; it never fails the create.
+        api.sealToFolderRecipients(created.id, dek, parentId)
         return item(created)
     }
 
@@ -90,6 +93,7 @@ class SheetContentService(
             dek = FileCrypto.generateDek()
             val (entry, version) = keyCheck.sealingVersion()
             api.setFileKey(fileId, FileCrypto.sealDek(dek, entry.publicKey), version)
+            api.sealToFolderRecipients(fileId, dek, info.folderId)
         }
         val stored = api.download(fileId)
         var needsInitialEncryption = false
