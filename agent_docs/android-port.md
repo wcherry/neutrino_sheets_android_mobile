@@ -81,6 +81,8 @@ Ported:
   - the offline copy opening read-only with the server stopped
   - Send a Copy producing an `.xlsx` with both sheets in it
 
+**Release build:** the minified app, on the emulator against a local server, registered, made its key, then made a sheet with a formula.
+
 **Not verified:**
 - a physical device or the hosted server
 - a real on-screen keyboard (the emulator was fed key events)
@@ -88,7 +90,6 @@ Ported:
 - opening a workbook written on the web or iOS through the UI (the codec is cross-checked against the web's code)
 - app links (they need `assetlinks.json` served)
 - app lock with biometrics
-- a release (R8) build at run time
 
 ## 5. Next session checklist
 
@@ -97,6 +98,6 @@ Ported:
    - typing in the formula bar
    - fill handle, pinch zoom, long-press selection
 3. Open a workbook made on the web, with formulas, merges, a table style and conditional formats. Edit it, then reopen it on the web: nothing lost, formulas recalculated.
-4. Serve `deploy/assetlinks.json` with the release certificate. Check that `/open/sheet/<id>` opens here.
-5. Build `./gradlew :app:assembleRelease` with a signing config and run it.
+4. Fill in the release certificate in `static/assetlinks.json` in `wcherry/neutrino` and deploy it. Check that `/open/sheet/<id>` opens here.
+5. Make the release key and put a build on a test track: `neutrino_shared_android/agent_docs/releasing-android.md`.
 6. Port the formula shift (§3) to iOS `StructuralShift.swift`.
