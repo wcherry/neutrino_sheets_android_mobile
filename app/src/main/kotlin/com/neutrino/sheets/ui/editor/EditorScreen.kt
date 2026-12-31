@@ -94,6 +94,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import com.neutrino.shared.android.ui.linesUnlessLarge
 import com.neutrino.sheets.core.editor.GridGeometry
 import com.neutrino.sheets.core.editor.SheetEditor
 import com.neutrino.sheets.core.model.SheetItem
@@ -380,7 +381,7 @@ private fun TabBar(editor: SheetEditor, active: Int, names: List<String>, colors
 @Composable
 private fun StatusLine(summary: String?, status: String, failed: Boolean, notice: String?) {
     Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLow).padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(notice ?: summary ?: "", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(notice ?: summary ?: "", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = linesUnlessLarge(), overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.width(8.dp))
         Text(status, style = MaterialTheme.typography.labelSmall, color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
     }

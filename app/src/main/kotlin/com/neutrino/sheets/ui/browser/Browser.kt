@@ -3,6 +3,7 @@ package com.neutrino.sheets.ui.browser
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,32 +11,32 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.NoteAdd
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.automirrored.filled.NoteAdd
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
-import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -63,21 +64,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.neutrino.shared.android.ui.ConfirmDialog
+import com.neutrino.shared.android.ui.TextInputDialog
+import com.neutrino.shared.android.ui.linesUnlessLarge
+import com.neutrino.shared.android.ui.openUrl
 import com.neutrino.sheets.Route
 import com.neutrino.sheets.core.model.SheetItem
 import com.neutrino.sheets.core.model.SheetSortOrder
 import com.neutrino.sheets.core.model.SheetsSection
 import com.neutrino.sheets.graph
-import com.neutrino.sheets.ui.SheetsStyle
 import com.neutrino.sheets.ui.PageBar
+import com.neutrino.sheets.ui.SheetsStyle
 import com.neutrino.sheets.ui.formatBytes
 import com.neutrino.sheets.ui.relativeTime
 import com.neutrino.sheets.ui.settings.BugReport
-import com.neutrino.shared.android.ui.ConfirmDialog
-import com.neutrino.shared.android.ui.TextInputDialog
-import com.neutrino.shared.android.ui.openUrl
 import kotlinx.coroutines.launch
 
 /**
@@ -277,7 +282,7 @@ private fun SortMenu(order: SheetSortOrder, onChoose: (SheetSortOrder) -> Unit) 
         IconButton(onClick = { open = true }) { Icon(Icons.AutoMirrored.Filled.Sort, "Sort") }
         DropdownMenu(open, { open = false }) {
             SheetSortOrder.entries.forEach { o ->
-                DropdownMenuItem(text = { Text(o.title) }, leadingIcon = { RadioButton(o == order, null) }, onClick = { open = false; onChoose(o) })
+                DropdownMenuItem(modifier = Modifier.semantics { selected = o == order }, text = { Text(o.title) }, leadingIcon = { RadioButton(o == order, null) }, onClick = { open = false; onChoose(o) })
             }
         }
     }
@@ -308,9 +313,9 @@ private fun SheetRow(
                 tint = if (item.isFolder) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                Text(item.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(item.displayName, maxLines = linesUnlessLarge(), overflow = TextOverflow.Ellipsis)
                 val subtitle = listOfNotNull(relativeTime(item.modifiedAt), item.size?.takeIf { !item.isFolder }?.let(::formatBytes)).joinToString(" · ")
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = linesUnlessLarge())
             }
             if (item.isStarred) Icon(Icons.Filled.Star, "Favorite", Modifier.size(16.dp), tint = SheetsStyle.star)
             if (isOffline) Icon(Icons.Filled.CloudDone, "Available offline", Modifier.padding(start = 6.dp).size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -375,10 +380,10 @@ private fun MoveDialog(item: SheetItem, onDismiss: () -> Unit, onMove: (String?)
 
 @Composable
 private fun MoveRow(name: String, icon: androidx.compose.ui.graphics.vector.ImageVector, indent: Int, selected: Boolean, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = (indent * 16).dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().selectable(selected, role = Role.RadioButton, onClick = onClick).padding(start = (indent * 16).dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.width(10.dp))
         Text(name, Modifier.weight(1f))
-        RadioButton(selected, onClick)
+        RadioButton(selected, null, Modifier.padding(12.dp))
     }
 }

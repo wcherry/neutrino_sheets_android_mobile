@@ -16,6 +16,7 @@ import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -39,6 +40,7 @@ import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalViewConfiguration
+import com.neutrino.shared.android.ui.isAccessibilityOn
 import com.neutrino.sheets.core.editor.FrozenPanes
 import com.neutrino.sheets.core.editor.GridGeometry
 import com.neutrino.sheets.core.workbook.CellAddress
@@ -153,14 +155,16 @@ fun SheetGrid(
         return Offset(x, y)
     }
 
+    Box(modifier.fillMaxSize().clipToBounds()) {
     Canvas(
         // Compose does not clip a canvas to its bounds: without this the white page paints over the bars above it.
-        modifier.fillMaxSize().clipToBounds()
+        Modifier.fillMaxSize().clipToBounds()
             // Outermost: pan with fling, and pinch to zoom about the fingers.
             .pointerInput(geometry, frozen) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
-                    if (down.isConsumed) return@awaitEachGesture
+                    // Not a reason to stop when consumed: the tap detector inside this one consumes every
+                    // touch. Whoever really takes the gesture (the fill handle, a long press) consumes the moves.
                     flingX?.cancel(); flingY?.cancel()
                     val tracker = VelocityTracker()
                     tracker.addPosition(down.uptimeMillis, down.position)
@@ -247,6 +251,10 @@ fun SheetGrid(
         clamp()
         painter.paint(this, sheet, geometry, selection, frozen, gridlines, editable, filteredColumns, uncalculated, state, scale(),
             hw(), hh(), fw(), fh(), primary, headerBackground, headerText, headerSelected)
+    }
+    if (isAccessibilityOn()) GridSemantics(sheet, geometry, selection, frozen, editable, uncalculated, filteredColumns,
+        GridPlacement(scale(), state.scrollX, state.scrollY, hw(), hh(), size.width, size.height, maxScrollX(), maxScrollY()),
+        onTap, onEdit = onDoubleTap, onExtend = onExtend, onFill = onFill, onScroll = { x, y -> state.scrollX += x; state.scrollY += y; clamp() })
     }
 }
 
